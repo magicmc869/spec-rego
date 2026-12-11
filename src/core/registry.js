@@ -37,6 +37,14 @@ function define(table, key, entry) {
 
 const read = (table, key) => tables.get(table).get(key);
 
+function extend(table, key, wrap) {
+  const current = read(table, key);
+  if (typeof current !== 'function') throw new InternalError(`${table} ${key}: no function to extend`);
+  const replacement = wrap(current);
+  if (typeof replacement !== 'function') throw new InternalError(`${table} ${key}: not a function`);
+  tables.get(table).set(key, replacement);
+}
+
 /** Registers the lexer of tokens that start with the character `ch`. */
 export function defineLexeme(ch, lex) {
   if (typeof ch !== 'string' || ch.length !== 1) throw new InternalError(`lexeme ${ch}: one character`);
@@ -57,6 +65,9 @@ export const syntaxOf = (table, key) => read(table, key);
 
 /** Registers the evaluator of AST nodes of `kind`. */
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
+
+/** Wraps an existing node evaluator with a function that receives the previous evaluator. */
+export const extendNode = (kind, wrap) => extend('node', kind, wrap);
 
 /** The evaluator of `kind`, or undefined. */
 export const nodeOf = (kind) => read('node', kind);
@@ -116,6 +127,9 @@ export function defineStage(name, stage) {
 
 /** The compile stage `name`, or undefined. */
 export const stageOf = (name) => read('stage', name);
+
+/** Wraps an existing compile stage with a function that receives the previous stage. */
+export const extendStage = (name, wrap) => extend('stage', name, wrap);
 
 /** Every entry of every table, as [table, key, entry], in table order then registration order. */
 export function registryEntries() {
