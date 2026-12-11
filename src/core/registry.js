@@ -10,14 +10,14 @@
 //   special   builtin name -> evaluate(call, env) -> iterable of Env (a builtin that binds variables)
 //   builtin   builtin name -> {fn} | {relation} (DESIGN.md "Builtins")
 //   rule      rule kind -> the evaluator of a rule set of that kind (DESIGN.md "Rules")
-//   hook      'extent' | 'merge' | 'with-function' -> the hook of that name (DESIGN.md "Documents")
+//   hook      a named function shared between the pipeline and a leaf
 //   stage     compile stage name (STAGES, in the order core/compile.js runs them) -> stage(program)
 
 import { catalogueEntry } from './catalogue.js';
 import { InternalError } from './errors.js';
 
 const SYNTAX_TABLES = ['term', 'comprehension', 'literal', 'infix', 'logic'];
-const HOOKS = ['extent', 'merge', 'with-function'];
+const HOOKS = ['extent', 'merge', 'with-function', 'some-usage'];
 
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
@@ -49,6 +49,16 @@ export const lexemeOf = (ch) => read('lexeme', ch);
 /** Registers a parse function: `table` one of term, comprehension, literal, infix, logic. */
 export function defineSyntax(table, key, parse) {
   if (!SYNTAX_TABLES.includes(table)) throw new InternalError(`no syntax table ${table}`);
+  if (table === 'literal' && key === 'some') {
+    // The parser passes an already consumed keyword. L022 consumes `some` itself.
+    const parseSome = (parser, start) => {
+      const mark = parser.mark();
+      parser.reset({ ...mark, pos: mark.pos - 1 });
+      return parse(parser, start);
+    };
+    define(table, key, parseSome);
+    return;
+  }
   define(table, key, parse);
 }
 
@@ -99,7 +109,7 @@ export const defineRule = (kind, evaluator) => define('rule', kind, evaluator);
 /** The evaluator of rule sets of `kind`, or undefined. */
 export const ruleOf = (kind) => read('rule', kind);
 
-/** Registers the hook `name`, one of extent, merge, with-function. */
+/** Registers the hook `name`, one of HOOKS. */
 export function defineHook(name, fn) {
   if (!HOOKS.includes(name)) throw new InternalError(`no hook ${name}`);
   define('hook', name, fn);

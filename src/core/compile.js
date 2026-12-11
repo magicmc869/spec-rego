@@ -13,6 +13,11 @@ export { STAGES };
 export function compileProgram(modules, query) {
   const program = { modules, query, tree: null };
   for (const name of STAGES) {
+    if (name === 'modules') {
+      // Credited module checks can stop compilation before the locals stage.
+      stageOf('declarations')?.prepare?.(program);
+      stageOf('locals')?.prepare?.(program);
+    }
     const stage = stageOf(name);
     if (stage !== undefined) stage(program);
   }
