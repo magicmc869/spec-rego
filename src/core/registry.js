@@ -22,6 +22,7 @@ const HOOKS = ['extent', 'merge', 'with-function'];
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
   'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'lower-set-terms',
 ]);
 const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
