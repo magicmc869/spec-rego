@@ -1,6 +1,7 @@
 import { treeNodeAt } from '../../compiler/modules.js';
 import { evaluate } from '../../core/eval.js';
 import { baseStep, valueStep, walkData, walkWithStep } from '../../eval/eval/lookup.js';
+import { nestedValue, walkNested } from './nested.js';
 
 const objectBranches = new WeakMap();
 
@@ -22,8 +23,10 @@ function unbound(term, env) {
 // The credited evaluator uses the rule-set cache when building package extents.
 function cacheExtent(node, ctx, objectRule) {
   if (!hasObjectRules(node)) return;
-  if (node.rules !== null) objectRule.value(node.rules, ctx);
-  else for (const child of node.children.values()) cacheExtent(child, ctx, objectRule);
+  if (node.rules === null) {
+    for (const child of node.children.values()) cacheExtent(child, ctx, objectRule);
+  } else if (node.children.size > 0) nestedValue(node, ctx, objectRule);
+  else objectRule.value(node.rules, ctx);
 }
 
 function usesExtent(node, base, path, idx, env) {
@@ -53,7 +56,8 @@ function* walkObjectRefs(node, base, path, idx, env, objectRule) {
   if (!hasObjectRules(node)) {
     yield* walkData(path, idx, node, base, env);
   } else if (node.rules !== null) {
-    yield* walkObject(node, base, path, idx, env, objectRule);
+    if (node.children.size > 0) yield* walkNested(node, path, idx, env, objectRule);
+    else yield* walkObject(node, base, path, idx, env, objectRule);
   } else if (usesExtent(node, base, path, idx, env)) {
     cacheExtent(node, env.ctx, objectRule);
     yield* walkData(path, idx, node, base, env);

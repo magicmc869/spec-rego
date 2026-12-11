@@ -3,6 +3,7 @@ import { CODES, regoError } from '../core/errors.js';
 import { evalBody, evaluate, match } from '../core/eval.js';
 import { defineNodeWrapper, defineRule } from '../core/registry.js';
 import { equal, keyOf, objectOf } from '../core/value.js';
+import { bodyFor } from './partial-object/body.js';
 import { prepare } from './partial-object/head.js';
 import { wrapRef } from './partial-object/references.js';
 
@@ -15,26 +16,15 @@ function* headValues(term, env) {
 
 function* entries(rule, ctx, requestedKey) {
   const env = Env.of(ctx);
-  const key = rule.key;
-  // A ground lookup binds a variable head before the body runs. Computed
-  // keys still need the body's bindings to produce their value.
-  const variableHead = rule.ref.path.at(-1).kind === 'Var';
-  const initial = requestedKey !== undefined && variableHead
-    ? match(key, requestedKey, env)
-    : [env];
+  // Prepared computed keys have a local binding, so a scoped read can
+  // reject other keys before evaluating any later head expressions.
+  const initial = requestedKey === undefined ? [env] : match(rule.key, requestedKey, env);
+  const body = bodyFor(rule);
 
   for (const start of initial) {
-    for (const bound of evalBody(rule.body, start)) {
-      if (variableHead) {
-        // The value can also bind the head variable, as in p[k] := input[k].
-        for (const [value, next] of headValues(rule.value, bound)) {
-          for (const [k] of evaluate(key, next)) yield [k, value];
-        }
-      } else {
-        for (const [k, next] of evaluate(key, bound)) {
-          if (requestedKey !== undefined && !equal(k, requestedKey)) continue;
-          for (const [value] of headValues(rule.value, next)) yield [k, value];
-        }
+    for (const bound of evalBody(body, start)) {
+      for (const [key, next] of evaluate(rule.key, bound)) {
+        for (const [value] of headValues(rule.value, next)) yield [key, value];
       }
     }
   }
@@ -82,6 +72,6 @@ function lookup(ruleSet, key, ctx) {
   return result;
 }
 
-const objectRule = { prepare, value, lookup };
+const objectRule = { prepare, value, lookup, collect };
 defineRule('object', objectRule);
 defineNodeWrapper('Ref', (fallback) => wrapRef(fallback, objectRule));
