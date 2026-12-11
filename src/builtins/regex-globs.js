@@ -1,11 +1,14 @@
-// L078-regex-globs: regex.globs_match: whether two regular expressions over a glob subset intersect. Its row is in
-// DESIGN.md "Leaves". The seed's stub: everything it registers throws this leaf's not-implemented RegoError; the
-// leaf's pull request replaces it whole.
-
-import { notImplemented } from '../core/errors.js';
+import { operandOf } from '../core/operands.js';
 import { defineBuiltin } from '../core/registry.js';
+import { intersect } from './regex-globs/intersect.js';
+import { parseGlob } from './regex-globs/parse.js';
 
-const LEAF = 'L078-regex-globs';
-const stub = () => notImplemented(LEAF);
+const name = 'regex.globs_match';
 
-defineBuiltin('regex.globs_match', { fn: stub });
+function globsMatch([left, right]) {
+  const first = operandOf(name, 1, left, 'string');
+  const second = operandOf(name, 2, right, 'string');
+  return intersect(parseGlob(first, name), parseGlob(second, name));
+}
+
+defineBuiltin(name, { fn: globsMatch });
