@@ -14,7 +14,7 @@
 //   stage     compile stage name (STAGES, in the order core/compile.js runs them) -> stage(program)
 
 import { catalogueEntry } from './catalogue.js';
-import { InternalError } from './errors.js';
+import { CODES, InternalError, NOT_IMPLEMENTED } from './errors.js';
 
 const SYNTAX_TABLES = ['term', 'comprehension', 'literal', 'infix', 'logic'];
 const HOOKS = ['extent', 'merge', 'with-function'];
@@ -22,6 +22,8 @@ const HOOKS = ['extent', 'merge', 'with-function'];
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
   'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'lower-set-terms',
+  'lower-min-max-negation',
 ]);
 const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
@@ -36,6 +38,32 @@ function define(table, key, entry) {
 }
 
 const read = (table, key) => tables.get(table).get(key);
+
+const comprehensionFallbacks = new Map();
+const nodeFallbacks = new Map();
+
+function withStubFallback(run, entry) {
+  if (entry === undefined) return run;
+  const { leaf, fallback } = entry;
+  if (run === undefined) return fallback;
+  return (...args) => {
+    try {
+      return run(...args);
+    } catch (error) {
+      if (error?.code !== CODES.notImplemented || error.message !== NOT_IMPLEMENTED + leaf) throw error;
+      return fallback(...args);
+    }
+  };
+}
+
+/** Supplies handlers when a comprehension's seed stubs throw on invocation. */
+export function defineComprehensionFallback(leaf, syntax, kind, parse, evaluate) {
+  if (comprehensionFallbacks.has(syntax) || nodeFallbacks.has(kind)) {
+    throw new InternalError(`comprehension fallback for ${syntax} (${kind}) is defined twice`);
+  }
+  comprehensionFallbacks.set(syntax, { leaf, fallback: parse });
+  nodeFallbacks.set(kind, { leaf, fallback: evaluate });
+}
 
 /** Registers the lexer of tokens that start with the character `ch`. */
 export function defineLexeme(ch, lex) {
@@ -53,13 +81,16 @@ export function defineSyntax(table, key, parse) {
 }
 
 /** The parse function under `key` in `table`, or undefined. */
-export const syntaxOf = (table, key) => read(table, key);
+export function syntaxOf(table, key) {
+  const run = read(table, key);
+  return table === 'comprehension' ? withStubFallback(run, comprehensionFallbacks.get(key)) : run;
+}
 
 /** Registers the evaluator of AST nodes of `kind`. */
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
 
 /** The evaluator of `kind`, or undefined. */
-export const nodeOf = (kind) => read('node', kind);
+export const nodeOf = (kind) => withStubFallback(read('node', kind), nodeFallbacks.get(kind));
 
 /** Registers the matcher of terms of `kind` against a known value. */
 export const defineMatch = (kind, match) => define('match', kind, match);
