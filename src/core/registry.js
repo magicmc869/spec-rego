@@ -5,6 +5,7 @@
 //
 //   lexeme    a character the lexer core does not know ('$') -> lex(scanner) -> token
 //   syntax    table 'term' | 'comprehension' | 'literal' | 'infix' | 'logic', key -> parse(p, ...) -> node
+//   syntax-wrapper   syntax table and key -> wrapper(parse) -> parse
 //   node      AST kind -> evaluate(node, env) -> iterable (DESIGN.md "Evaluation")
 //   match     term kind -> match(term, value, env) -> iterable of Env
 //   special   builtin name -> evaluate(call, env) -> iterable of Env (a builtin that binds variables)
@@ -23,7 +24,7 @@ const HOOKS = ['extent', 'merge', 'with-function'];
 export const STAGES = Object.freeze([
   'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
 ]);
-const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
+const TABLES = ['lexeme', ...SYNTAX_TABLES, 'syntax-wrapper', 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
 
 function define(table, key, entry) {
@@ -36,6 +37,12 @@ function define(table, key, entry) {
 }
 
 const read = (table, key) => tables.get(table).get(key);
+
+function wrap(table, key, wrapper) {
+  const entry = read(table, key);
+  if (typeof entry !== 'function') throw new InternalError(`no ${table} ${key} to extend`);
+  tables.get(table).set(key, wrapper(entry));
+}
 
 /** Registers the lexer of tokens that start with the character `ch`. */
 export function defineLexeme(ch, lex) {
@@ -52,14 +59,28 @@ export function defineSyntax(table, key, parse) {
   define(table, key, parse);
 }
 
+/** Wraps a syntax handler, independent of its registration order. */
+export function defineSyntaxWrapper(table, key, wrapper) {
+  if (!SYNTAX_TABLES.includes(table)) throw new InternalError(`no syntax table ${table}`);
+  define('syntax-wrapper', `${table}:${key}`, wrapper);
+}
+
 /** The parse function under `key` in `table`, or undefined. */
-export const syntaxOf = (table, key) => read(table, key);
+export function syntaxOf(table, key) {
+  const parse = read(table, key);
+  const wrapper = read('syntax-wrapper', `${table}:${key}`);
+  return parse === undefined || wrapper === undefined ? parse : wrapper(parse);
+}
 
 /** Registers the evaluator of AST nodes of `kind`. */
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
 
 /** The evaluator of `kind`, or undefined. */
 export const nodeOf = (kind) => read('node', kind);
+
+/** Wraps an existing node evaluator. Later wrappers run on the outside. */
+export const defineNodeWrapper = (kind, wrapper) => wrap('node', kind, wrapper);
+export const extendNode = defineNodeWrapper;
 
 /** Registers the matcher of terms of `kind` against a known value. */
 export const defineMatch = (kind, match) => define('match', kind, match);
@@ -116,6 +137,9 @@ export function defineStage(name, stage) {
 
 /** The compile stage `name`, or undefined. */
 export const stageOf = (name) => read('stage', name);
+
+/** Wraps an existing compile stage. */
+export const extendStage = (name, wrapper) => wrap('stage', name, wrapper);
 
 /** Every entry of every table, as [table, key, entry], in table order then registration order. */
 export function registryEntries() {
