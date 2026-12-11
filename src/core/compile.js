@@ -5,16 +5,20 @@
 // RegoError holding all it found, in OPA's order, and the stages after it never run, as OPA's compiler stops at the
 // first stage that fails.
 
-import { STAGES, stageOf } from './registry.js';
+import { nodeOf, STAGES, stageOf } from './registry.js';
 
 export { STAGES };
 
 /** The program of the parsed `modules` (Module nodes, in the order given) and `query` (a body), compiled. */
 export function compileProgram(modules, query) {
   const program = { modules, query, tree: null };
+  // Preserve the parser representation through the compile stages.
+  const negation = nodeOf('Not');
+  negation?.prepare?.(program);
   for (const name of STAGES) {
     const stage = stageOf(name);
     if (stage !== undefined) stage(program);
   }
+  negation?.lower?.(program);
   return program;
 }
