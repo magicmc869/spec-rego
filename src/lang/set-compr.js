@@ -1,11 +1,24 @@
-// L027-set-compr: Set comprehensions `{t | body}`. Its row is in DESIGN.md "Leaves". The seed's stub: everything it
-// registers throws this leaf's not-implemented RegoError; the leaf's pull request replaces it whole.
-
-import { notImplemented } from '../core/errors.js';
+import { evalBody, evaluate } from '../core/eval.js';
 import { defineNode, defineSyntax } from '../core/registry.js';
+import { setOf } from '../core/value.js';
 
-const LEAF = 'L027-set-compr';
-const stub = () => notImplemented(LEAF);
+function parseSetComprehension(p, term, open) {
+  p.expect('|');
+  if (p.at('}')) p.fail('found empty body');
+  const body = p.parseBody('}');
+  return { kind: 'SetCompr', term, body, text: p.text(open) };
+}
 
-defineSyntax('comprehension', 'set', stub);
-defineNode('SetCompr', stub);
+function* elements({ term, body }, env) {
+  for (const solution of evalBody(body, env)) {
+    for (const [value] of evaluate(term, solution)) yield value;
+  }
+}
+
+function* evaluateSetComprehension(node, env) {
+  // Only the collected set escapes the comprehension's scope.
+  yield [setOf(elements(node, env)), env];
+}
+
+defineSyntax('comprehension', 'set', parseSetComprehension);
+defineNode('SetCompr', evaluateSetComprehension);
