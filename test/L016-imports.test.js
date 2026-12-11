@@ -71,6 +71,39 @@ export const cases = [
     errors: 2,
   },
   {
+    name: 'a duplicate error preserves Unicode in an import path',
+    modules: [policy('import data.docs["\\u00a0\\u200d\\u2028\\ue000"] as item', 'import input.item')],
+    error: {
+      code: 'rego_compile_error',
+      message: 'import must not shadow import data.docs["\u00a0\u200d\u2028\ue000"] as item',
+    },
+  },
+  {
+    name: 'a duplicate error uses Go quoting for a key containing a control character',
+    modules: [policy('import data.docs["\\u00a0\\u0000"] as item', 'import input.item')],
+    error: {
+      code: 'rego_compile_error',
+      message: 'import must not shadow import data.docs["\\u00a0\\x00"] as item',
+    },
+  },
+  {
+    name: 'a duplicate error shows a quote verbatim when the key has no controls or backslashes',
+    modules: [policy('import data.docs["a\\"b"] as item', 'import input.item')],
+    error: {
+      code: 'rego_compile_error',
+      message: 'import must not shadow import data.docs["a"b"] as item',
+    },
+  },
+  {
+    name: 'a potential recursion error displays the expanded import reference',
+    modules: [policy('import data.checks as lookup', 'answer := lookup[ key ]')],
+    error: {
+      code: 'rego_recursion_error',
+      message: 'rule data.checks.answer may be recursive: data.checks.answer -> data.checks.answer ' +
+        '(data.checks[key] refers to data.checks.answer if key is "answer")',
+    },
+  },
+  {
     name: 'a future import participates in duplicate alias checks',
     modules: [policy('import future.keywords', 'import input.keywords', 'answer := 42')],
     error: { code: 'rego_compile_error', message: 'import must not shadow import future.keywords' },

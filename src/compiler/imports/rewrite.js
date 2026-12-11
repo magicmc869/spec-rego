@@ -1,4 +1,5 @@
 import { ASSIGN } from '../../core/syntax.js';
+import { referenceText } from './reference-text.js';
 
 function hidePattern(term, aliases, argument = false) {
   switch (term?.kind) {
@@ -63,7 +64,9 @@ function rewriteRef(term, aliases) {
   const path = term.path.map((part) => rewriteTerm(part, aliases));
   if (term.head.kind !== 'Var') return { ...term, head: rewriteTerm(term.head, aliases), path };
   const imported = aliases.get(term.head.name);
-  return imported === undefined ? { ...term, path } : { ...term, head: imported.head, path: [...imported.path, ...path] };
+  if (imported === undefined) return { ...term, path };
+  const expanded = { ...term, head: imported.head, path: [...imported.path, ...path] };
+  return { ...expanded, text: referenceText(expanded) };
 }
 
 function rewriteCall(term, aliases) {
@@ -86,7 +89,7 @@ function rewriteTerm(term, aliases) {
   switch (term?.kind) {
     case 'Var': {
       const imported = aliases.get(term.name);
-      return imported === undefined ? term : { ...imported, text: term.text };
+      return imported === undefined ? term : { ...imported, text: referenceText(imported) };
     }
     case 'Ref':
       return rewriteRef(term, aliases);

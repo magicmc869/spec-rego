@@ -1,8 +1,8 @@
 import { CODES, compileErrors, regoError } from '../core/errors.js';
 import { defineStage } from '../core/registry.js';
 import { KEYWORDS, LOGIC_KEYWORDS, ROOT_DOCUMENTS } from '../core/syntax.js';
-import { refPathText } from '../core/text.js';
 import { compareStrings, typeName } from '../core/value.js';
+import { referenceText } from './imports/reference-text.js';
 import { resolveRuleAliases } from './imports/rewrite.js';
 
 const compileErrorLimit = 10;
@@ -10,10 +10,6 @@ const futureKeywords = ['and', 'contains', 'every', 'if', 'in', 'not', 'or'];
 
 function importName(entry) {
   return entry.alias ?? entry.path.path.at(-1)?.value ?? entry.path.head.name;
-}
-
-function pathText({ head, path }) {
-  return head.name + refPathText(path.map((segment) => segment.value)).slice('data'.length);
 }
 
 function checkSegments({ path }) {
@@ -28,7 +24,7 @@ function checkControlImport({ path, alias }, logic) {
   const root = path.head.name;
   const [first, second] = path.path.map((segment) => segment.value);
   if (root === 'rego' && (path.path.length !== 1 || (first !== 'v1' && first !== 'v2'))) {
-    throw regoError(CODES.parse, `invalid import \`${pathText(path)}\`, must be one of: \`rego.v1\`, \`rego.v2\``);
+    throw regoError(CODES.parse, `invalid import \`${referenceText(path)}\`, must be one of: \`rego.v1\`, \`rego.v2\``);
   }
   if (root === 'future' && first !== 'keywords') {
     throw regoError(CODES.parse, 'invalid import, must be `future.keywords`');
@@ -70,7 +66,7 @@ function checkDuplicateAliases(imports, errors) {
     if (first.has(name)) {
       const original = first.get(name);
       const alias = original.alias === null ? '' : ` as ${original.alias}`;
-      errors.push({ code: CODES.compile, message: `import must not shadow import ${pathText(original.path)}${alias}` });
+      errors.push({ code: CODES.compile, message: `import must not shadow import ${referenceText(original.path)}${alias}` });
     } else {
       first.set(name, entry);
     }
