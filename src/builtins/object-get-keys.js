@@ -1,11 +1,21 @@
-// L050-object-get-keys: object.get (a key or a path), object.keys. Its row is in DESIGN.md "Leaves". The seed's stub:
-// everything it registers throws this leaf's not-implemented RegoError; the leaf's pull request replaces it whole.
-
-import { notImplemented } from '../core/errors.js';
+import { operandOf } from '../core/operands.js';
 import { defineBuiltin } from '../core/registry.js';
+import { isArray, setOf } from '../core/value.js';
+import { valueStep } from '../eval/eval/lookup.js';
 
-const LEAF = 'L050-object-get-keys';
-const stub = () => notImplemented(LEAF);
+function objectGet([object, key, fallback], { name }) {
+  let value = operandOf(name, 1, object, 'object');
+  const path = isArray(key) ? key : [key];
+  for (const segment of path) {
+    value = valueStep(value, segment);
+    if (value === undefined) return fallback;
+  }
+  return value;
+}
 
-defineBuiltin('object.get', { fn: stub });
-defineBuiltin('object.keys', { fn: stub });
+function objectKeys([object], { name }) {
+  return setOf(operandOf(name, 1, object, 'object').keys());
+}
+
+defineBuiltin('object.get', { fn: objectGet });
+defineBuiltin('object.keys', { fn: objectKeys });
