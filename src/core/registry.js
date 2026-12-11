@@ -21,10 +21,12 @@ const HOOKS = ['extent', 'merge', 'with-function'];
 
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
-  'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'logic', 'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety',
+  'recursion', 'types', 'lower-logic', 'lower-set-terms',
 ]);
 const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
+let skippedLiteral = null;
 
 function define(table, key, entry) {
   const map = tables.get(table);
@@ -53,7 +55,33 @@ export function defineSyntax(table, key, parse) {
 }
 
 /** The parse function under `key` in `table`, or undefined. */
-export const syntaxOf = (table, key) => read(table, key);
+export function syntaxOf(table, key) {
+  if (table === 'literal' && key === skippedLiteral) {
+    skippedLiteral = null;
+    return undefined;
+  }
+  return read(table, key);
+}
+
+/** Extend a registered syntax handler while preserving it as the default. */
+export function extendSyntax(table, key, extend) {
+  const original = read(table, key);
+  if (original === undefined) throw new InternalError(`no syntax handler for ${table} ${key}`);
+  tables.get(table).set(key, (p, ...args) => extend(p, original, ...args));
+}
+
+/** Retry a literal using the parser's default expression syntax for its opening token. */
+export function parsePlainLiteral(p, key) {
+  const mark = p.mark();
+  p.reset({ ...mark, pos: mark.pos - 1 });
+  const previous = skippedLiteral;
+  skippedLiteral = key;
+  try {
+    return p.parseLiteral();
+  } finally {
+    skippedLiteral = previous;
+  }
+}
 
 /** Registers the evaluator of AST nodes of `kind`. */
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);

@@ -1,14 +1,37 @@
-// L037-logic-ops: `and` and `or` under `import rego.v2` or `future.keywords.and`/`.or`, grouping, `not (…)`. Its row
-// is in DESIGN.md "Leaves". The seed's stub: everything it registers throws this leaf's not-implemented RegoError;
-// the leaf's pull request replaces it whole.
+import { evalBody } from '../core/eval.js';
+import { defineNode, defineStage, defineSyntax, extendSyntax } from '../core/registry.js';
+import { checkLogic, lowerLogic } from './logic-ops/check.js';
+import { evalArray, evalObject, evalSet } from './logic-ops/comprehensions.js';
+import { group, parseBlock, parseChain, parseComprehension, parseGroup, parseNegation } from './logic-ops/parse.js';
+import { scopeFor } from './logic-ops/scope.js';
+import { evalSetAlternatives } from './logic-ops/set-rules.js';
 
-import { notImplemented } from '../core/errors.js';
-import { defineNode, defineSyntax } from '../core/registry.js';
+function succeeds(body, env) {
+  for (const _ of evalBody(body, env)) return true;
+  return false;
+}
 
-const LEAF = 'L037-logic-ops';
-const stub = () => notImplemented(LEAF);
+function* evalAnd(node, env) {
+  const { left, right } = node;
+  const scoped = node[group] === 'block' ? scopeFor(left, env) : env;
+  if (succeeds(left, scoped) && succeeds(right, env)) yield env;
+}
 
-defineSyntax('logic', 'and', stub);
-defineSyntax('logic', 'or', stub);
-defineNode('And', stub);
-defineNode('Or', stub);
+function* evalOr({ left, right }, env) {
+  if (succeeds(left, env) || succeeds(right, env)) yield env;
+}
+
+defineSyntax('logic', 'and', parseChain);
+defineSyntax('logic', 'or', parseChain);
+extendSyntax('literal', 'not', parseNegation);
+defineSyntax('literal', '{', parseBlock);
+defineSyntax('literal', '(', parseGroup);
+for (const key of ['array', 'set', 'object']) extendSyntax('comprehension', key, parseComprehension);
+defineStage('logic', checkLogic);
+defineStage('lower-logic', lowerLogic);
+defineNode('LogicAnd', evalAnd);
+defineNode('LogicOr', evalOr);
+defineNode('LogicArrayCompr', evalArray);
+defineNode('LogicSetCompr', evalSet);
+defineNode('LogicObjectCompr', evalObject);
+defineNode('LogicSetAlternatives', evalSetAlternatives);
