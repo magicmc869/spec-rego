@@ -4,15 +4,18 @@ The default rule registry entry evaluates the fallback head in a fresh
 environment. A head with no explicit value returns `true`. Complete rules
 call the entry once their regular definitions are exhausted. A defined
 `false` or `null` from a regular definition takes precedence, and conflicts
-propagate to the caller.
+propagate to the caller. Fallbacks can contain nested collections, including
+compound members of sets. Reference checking recognizes lookups supported by
+a literal fallback.
 
-On the credited G01 evaluator, the call extension tries the regular function
-for each evaluated input tuple. If the call yields no result, it evaluates
-the default and applies the same output argument matching used by G01.
-An undefined input yields no tuple. A function evaluator registered by L011
-can call the same default entry after evaluating its regular definitions.
+Default function arguments must be distinct variables. Each wildcard is
+independent. A default head with empty parentheses denotes a complete
+document.
 
-The credited function evaluator considers the first regular definition and
-does not share results across calls with the same input. This limits
-composition with multiple definitions and repeated calls with different
-output constraints.
+The credited G01 call extension evaluates input arguments and computed output
+operands before trying a definition. On a cache miss it tries the default
+when the regular definition produces no matching result. It caches the first
+successful result by function and input tuple for that evaluation context.
+Subsequent calls check their output against the cached value. G01 supplies
+the first regular definition. L011 handles dispatch across regular
+definitions and calls the default registry entry for its fallback.

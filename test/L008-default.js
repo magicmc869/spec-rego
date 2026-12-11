@@ -87,3 +87,60 @@ test('a function with only a default returns implicit true through a local call'
     { expressions: [{ text: response, value: true }] },
   ]);
 });
+
+test('a function reuses the first matching value for equivalent input tuples', () => {
+  const modules = [policy('default resolve(_) := 3', 'resolve(0) := 2')];
+  const regularFirst = 'data.fallback.resolve(-0.0, x); data.fallback.resolve(0e20, 3)';
+  assert.equal(rego({ modules, query: regularFirst }), '[]');
+  const fallbackFirst = 'data.fallback.resolve(0, 3); data.fallback.resolve(0, x)';
+  assert.equal(JSON.parse(rego({ modules, query: fallbackFirst }))[0].bindings.x, 3);
+});
+
+test('a reference inside an output pattern is evaluated before selecting a function result', () => {
+  const modules = [policy('default resolve(_) := [3]', 'resolve(0) := [2]')];
+  const query = 'data.fallback.resolve(0, [input.items[i]])';
+  const rows = JSON.parse(rego({ modules, query, input: '{"items":[3,2,3]}' }));
+  assert.deepEqual(rows.map(({ bindings }) => bindings.i), [0, 2]);
+});
+
+test('a strict call skips a regular body when its literal head cannot match the output', () => {
+  const modules = [policy('default resolve(_) := 3', 'resolve(x) := 2 if { 1 / x }')];
+  const query = 'data.fallback.resolve(0, 3)';
+  assert.deepEqual(JSON.parse(rego({ modules, query, strict: true })), [
+    { expressions: [{ text: query, value: true }] },
+  ]);
+});
+
+test('a lookup through a nested default collection accepts valid keys and rejects invalid ones', () => {
+  const modules = [policy('default response := {"list": [{"tags": {["🧪"], [null]}}]}',
+    'items := response.list[0].tags')];
+  const query = 'data.fallback.items';
+  assert.equal(rego({ modules, query }),
+    '[{"expressions":[{"text":"data.fallback.items","value":[[null],["🧪"]]}]}]');
+  assert.throws(() => rego({ modules, query: 'data.fallback.response.list[1]' }), {
+    code: 'rego_type_error',
+    message: 'undefined ref: data.fallback.response.list[1]',
+  });
+});
+
+test('a default function rejects non-variable and repeated arguments before evaluation', () => {
+  const modules = [policy('default resolve(x, x, [null]) := 1')];
+  assert.throws(() => rego({ modules, query: 'true' }), {
+    code: 'rego_parse_error',
+    message: 'illegal default rule (arguments cannot be repeated x)',
+    errors: [
+      { code: 'rego_parse_error', message: 'illegal default rule (arguments cannot be repeated x)' },
+      { code: 'rego_parse_error', message: 'illegal default rule (arguments cannot contain array)' },
+    ],
+  });
+});
+
+test('a default head with empty parentheses is a document', () => {
+  const modules = [policy('default response() := null', 'response() := false if input.ready')];
+  assert.equal(JSON.parse(rego({ modules, query: response }))[0].expressions[0].value, null);
+  assert.equal(JSON.parse(rego({ modules, query: response, input: '{"ready":true}' }))[0].expressions[0].value, false);
+  assert.throws(() => rego({ modules, query: `${response}()` }), {
+    code: 'rego_type_error',
+    message: `undefined function ${response}`,
+  });
+});

@@ -1,8 +1,13 @@
 import { treeNodeAt } from '../compiler/modules.js';
 import { Env } from '../core/env.js';
 import { evalBody, first } from '../core/eval.js';
-import { defineRule, extendNode, ruleOf } from '../core/registry.js';
+import { defineRule, extendNode, extendStage, ruleOf } from '../core/registry.js';
+import { keyOf } from '../core/value.js';
 import { emitResult, evalArgs } from '../eval/eval/builtins.js';
+import { extendDefaultDeclarations } from './default/declarations.js';
+import { mayMatch, prepareOutput, scalar } from './default/output.js';
+import { extendDefaultRefs } from './default/refs.js';
+import { defaultTerm } from './default/value.js';
 
 function value(ruleSet, ctx) {
   const fallback = ruleSet.default;
@@ -10,28 +15,59 @@ function value(ruleSet, ctx) {
 
   for (const env of evalBody(fallback.body, Env.of(ctx))) {
     if (fallback.value === null) return true;
-    const result = first(fallback.value, env);
+    const result = first(defaultTerm(fallback.value, env), env);
     if (result !== undefined) return result[0];
   }
   return undefined;
 }
 
 defineRule('default', { value });
+extendStage('modules', (compile) => extendDefaultDeclarations(extendDefaultRefs(compile)));
+
+function functionCache(ruleSet, ctx) {
+  let cache = ctx.cache.get(ruleSet);
+  if (cache === undefined) {
+    cache = new Map();
+    ctx.cache.set(ruleSet, cache);
+  }
+  return cache;
+}
+
+function* accept(value, output, env, cache, key) {
+  for (const result of emitResult(value, output, env)) {
+    cache.set(key, value);
+    yield result;
+  }
+}
+
+function* resolveCall(evaluateCall, node, ruleSet, args, output, env, key) {
+  const cache = functionCache(ruleSet, env.ctx);
+  if (cache.has(key)) {
+    yield* emitResult(cache.get(key), output, env);
+    return;
+  }
+
+  // The credited evaluator returns the regular value when called without an
+  // output argument. Keep it so a successful match can cache the value itself.
+  const [regular] = ruleSet.rules;
+  if (mayMatch(regular, output, env)) {
+    for (const [value, bound] of evaluateCall({ ...node, args }, env)) {
+      yield* accept(value, output, bound, cache, key);
+    }
+  }
+  if (!cache.has(key)) yield* accept(value(ruleSet, env.ctx), output, env, cache, key);
+}
 
 function* callWithDefault(evaluateCall, node, ruleSet, env) {
   const arity = ruleSet.default.args.length;
   if (node.args.length < arity || node.args.length > arity + 1) return;
   const output = node.args[arity] ?? null;
   for (const [values, bound] of evalArgs(node.args.slice(0, arity), env)) {
-    // Delegate this input tuple to G01 with its bindings already resolved.
-    const args = values.map((value) => ({ kind: 'Scalar', value }));
-    if (output !== null) args.push(output);
-    let found = false;
-    for (const result of evaluateCall({ ...node, args }, bound)) {
-      found = true;
-      yield result;
+    const args = values.map(scalar);
+    const key = JSON.stringify(values.map(keyOf));
+    for (const [pattern, caller] of prepareOutput(output, bound)) {
+      yield* resolveCall(evaluateCall, node, ruleSet, args, pattern, caller, key);
     }
-    if (!found) yield* emitResult(value(ruleSet, bound.ctx), output, bound);
   }
 }
 
