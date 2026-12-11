@@ -1,13 +1,30 @@
-// L058-case-reverse: lower, upper (Go's per-rune case maps), strings.reverse. Its row is in DESIGN.md "Leaves". The
-// seed's stub: everything it registers throws this leaf's not-implemented RegoError; the leaf's pull request replaces
-// it whole.
-
-import { notImplemented } from '../core/errors.js';
+import { operandOf } from '../core/operands.js';
 import { defineBuiltin } from '../core/registry.js';
+import { lowerCaseRanges } from './case-reverse/lower-case-ranges.js';
+import { upperCaseRanges } from './case-reverse/upper-case-ranges.js';
 
-const LEAF = 'L058-case-reverse';
-const stub = () => notImplemented(LEAF);
+function caseMap(ranges) {
+  const mappings = new Map();
+  for (const [first, last, stride, offset] of ranges) {
+    for (let point = first; point <= last; point += stride) {
+      mappings.set(String.fromCodePoint(point), String.fromCodePoint(point + offset));
+    }
+  }
+  return mappings;
+}
 
-defineBuiltin('lower', { fn: stub });
-defineBuiltin('upper', { fn: stub });
-defineBuiltin('strings.reverse', { fn: stub });
+function caseBuiltin(ranges) {
+  const mappings = caseMap(ranges);
+  return ([value], { name }) => {
+    const input = operandOf(name, 1, value, 'string');
+    let output = '';
+    for (const rune of input) output += mappings.get(rune) ?? rune;
+    return output;
+  };
+}
+
+defineBuiltin('lower', { fn: caseBuiltin(lowerCaseRanges) });
+defineBuiltin('upper', { fn: caseBuiltin(upperCaseRanges) });
+defineBuiltin('strings.reverse', {
+  fn: ([value], { name }) => Array.from(operandOf(name, 1, value, 'string')).reverse().join(''),
+});
