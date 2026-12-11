@@ -22,6 +22,7 @@ const HOOKS = ['extent', 'merge', 'with-function'];
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
   'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'lower-set-terms',
 ]);
 const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
@@ -36,6 +37,12 @@ function define(table, key, entry) {
 }
 
 const read = (table, key) => tables.get(table).get(key);
+
+function extend(table, key, wrap) {
+  const original = read(table, key);
+  if (original === undefined) throw new InternalError(`no ${table} ${key} to extend`);
+  tables.get(table).set(key, wrap(original));
+}
 
 /** Registers the lexer of tokens that start with the character `ch`. */
 export function defineLexeme(ch, lex) {
@@ -60,6 +67,9 @@ export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
 
 /** The evaluator of `kind`, or undefined. */
 export const nodeOf = (kind) => read('node', kind);
+
+/** Extends an existing node evaluator, with the original available to the wrapper. */
+export const extendNode = (kind, wrap) => extend('node', kind, wrap);
 
 /** Registers the matcher of terms of `kind` against a known value. */
 export const defineMatch = (kind, match) => define('match', kind, match);
