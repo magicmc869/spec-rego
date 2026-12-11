@@ -22,6 +22,7 @@ const HOOKS = ['extent', 'merge', 'with-function'];
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
   'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'with-query',
 ]);
 const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
@@ -36,6 +37,12 @@ function define(table, key, entry) {
 }
 
 const read = (table, key) => tables.get(table).get(key);
+
+function extend(table, key, wrap) {
+  const entry = read(table, key);
+  if (entry === undefined) throw new InternalError(`no ${table} ${key} to extend`);
+  tables.get(table).set(key, wrap(entry));
+}
 
 /** Registers the lexer of tokens that start with the character `ch`. */
 export function defineLexeme(ch, lex) {
@@ -52,11 +59,17 @@ export function defineSyntax(table, key, parse) {
   define(table, key, parse);
 }
 
+/** Wraps a registered parse function. */
+export const extendSyntax = (table, key, wrap) => extend(table, key, wrap);
+
 /** The parse function under `key` in `table`, or undefined. */
 export const syntaxOf = (table, key) => read(table, key);
 
 /** Registers the evaluator of AST nodes of `kind`. */
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
+
+/** Wraps a registered AST evaluator. */
+export const extendNode = (kind, wrap) => extend('node', kind, wrap);
 
 /** The evaluator of `kind`, or undefined. */
 export const nodeOf = (kind) => read('node', kind);
@@ -116,6 +129,9 @@ export function defineStage(name, stage) {
 
 /** The compile stage `name`, or undefined. */
 export const stageOf = (name) => read('stage', name);
+
+/** Wraps a registered compile stage. */
+export const extendStage = (name, wrap) => extend('stage', name, wrap);
 
 /** Every entry of every table, as [table, key, entry], in table order then registration order. */
 export function registryEntries() {
