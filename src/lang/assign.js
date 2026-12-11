@@ -1,22 +1,32 @@
 // L012-assign: assignment evaluation and lexical local declarations.
 
 import { CODES, compileErrors, regoError } from '../core/errors.js';
-import { evaluate, first, match } from '../core/eval.js';
+import { evaluate, match } from '../core/eval.js';
 import { defineSpecial, defineStage } from '../core/registry.js';
 import { ASSIGN, ROOT_DOCUMENTS } from '../core/syntax.js';
 import { textOf } from '../core/text.js';
-import { compareStrings } from '../core/value.js';
+import { compareStrings, typeName } from '../core/value.js';
 import { assignPattern, rootVariable } from './assign/pattern.js';
+import { isAssignment, prepareAssignments } from './assign/prepare.js';
 
-function* evaluateAssignment(call, env) {
-  if (call.args.length !== 2) return;
-  const [target, source] = call.args;
-  if (!call.localAssignment && call.infix !== ':=') {
-    for (const [, bound] of evaluate(target, env)) {
-      if (first(source, bound) !== undefined) throw regoError(CODES.evalInternal, 'unsupported built-in: assign');
-    }
+function* unsupportedAssign(args, env, index = 0) {
+  if (index === args.length) throw regoError(CODES.evalInternal, 'unsupported built-in: assign');
+  const arg = args[index];
+  if (index === 2 && arg.kind === 'Var') {
+    yield* unsupportedAssign(args, env, index + 1);
     return;
   }
+  for (const [, bound] of evaluate(arg, env)) {
+    yield* unsupportedAssign(args, bound, index + 1);
+  }
+}
+
+function* evaluateAssignment(call, env) {
+  if (!call.localAssignment && call.infix !== ':=') {
+    yield* unsupportedAssign(call.args, env);
+    return;
+  }
+  const [target, source] = call.args;
   for (const [value, bound] of evaluate(source, env)) {
     yield* match(target, value, bound);
   }
@@ -51,42 +61,6 @@ function compileError(scope, message) {
   scope.state.errors.push({ code: CODES.compile, message });
 }
 
-function isAssignment(term) {
-  return term.kind === 'Call' && term.args.length === 2 &&
-    (term.infix === ':=' || term.target?.kind === 'builtin' && term.target.name === ASSIGN);
-}
-
-function isUnresolvedAssignCall(term) {
-  return term.kind === 'Call' && term.args.length === 2 && term.target === null &&
-    term.fn.head.name === ASSIGN && term.fn.path.length === 0;
-}
-
-function prepareNode(node, query, initializer = false) {
-  if (node == null || typeof node !== 'object' || node.kind === 'Scalar') return;
-  if (node.kind === 'Expr' && (isAssignment(node.term) || (query && isUnresolvedAssignCall(node.term)))) {
-    if (node.negated) {
-      throw compileErrors([{ code: CODES.compile, message: 'cannot assign vars inside negated expression' }]);
-    }
-    const [target, source] = node.term.args;
-    prepareNode(target, query);
-    prepareNode(source, query, query);
-    prepareNode(node.with, query);
-    return;
-  }
-  if (node.kind === 'Call') {
-    prepareNode(node.args, query, initializer);
-    return;
-  }
-  const root = initializer ? rootVariable(node) : undefined;
-  if (root !== undefined) {
-    // The modules declaration check counts ref heads as uses of local names.
-    // A bare document as a value can initialize a local with the same name.
-    node.head = { ...root, name: `$document_${root.name}`, documentName: root.name };
-    return;
-  }
-  for (const child of Object.values(node)) prepareNode(child, query, initializer);
-}
-
 function rewriteRef(term, scope, keepRoot = false) {
   if (term.head.documentName !== undefined) {
     const { documentName, ...head } = term.head;
@@ -101,13 +75,30 @@ function rewriteRef(term, scope, keepRoot = false) {
 }
 
 function rewriteCall(term, scope, topLevel = false) {
+  const args = term.args.map((arg) => rewriteTerm(arg, scope));
+  const explicitAssign = term.target?.kind === 'builtin' && term.target.name === ASSIGN;
+  if (explicitAssign && topLevel) {
+    checkAssignCall(args, scope, true);
+    return { ...term, args };
+  }
   const parts = [term.fn.head, ...term.fn.path];
   if (parts.some((part) => part.kind === 'Var' && localName(scope, part.name) !== undefined)) {
     const name = refText(term.fn);
     if (topLevel) scope.state.errors.push({ code: CODES.type, message: `undefined function ${name}` });
     else compileError(scope, `called function ${name} shadowed`);
+  } else if (explicitAssign) {
+    checkAssignCall(args, scope, false);
   }
-  return { ...term, args: term.args.map((arg) => rewriteTerm(arg, scope)) };
+  return { ...term, args };
+}
+
+function checkAssignCall(args, scope, topLevel) {
+  const output = args[2];
+  if (args.length !== 2 && !(topLevel && args.length === 3)) {
+    scope.state.errors.push({ code: CODES.type, message: 'assign: arity mismatch' });
+  } else if (output?.kind === 'Scalar' && typeName(output.value) !== 'boolean') {
+    scope.state.errors.push({ code: CODES.type, message: 'assign: invalid argument(s)' });
+  }
 }
 
 function refText(ref) {
@@ -259,8 +250,5 @@ export function rewriteLocals(program) {
 }
 
 defineSpecial(ASSIGN, evaluateAssignment);
-rewriteLocals.prepare = (program) => {
-  prepareNode(program.modules, false);
-  prepareNode(program.query, true);
-};
+rewriteLocals.prepare = prepareAssignments;
 defineStage('locals', rewriteLocals);

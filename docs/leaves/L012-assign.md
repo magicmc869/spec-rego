@@ -11,10 +11,11 @@ and nested scopes use fresh internal names. The assignment special evaluates
 the initializer lazily and passes each result to the core matcher.
 
 The credited modules stage also checks declarations before the `locals` stage.
-The leaf prepares bare document references in query initializers so those
-checks distinguish them from local variable uses. It also reports negated
-assignments before the modules stage checks variable safety. Repeated
-declarations and uses before declaration belong to L032.
+The leaf validates assignment targets before the type and safety checks.
+It distinguishes bare document values from indexed uses when a query assigns
+to `input` or `data`. It also marks explicit two-argument `assign` expressions
+so the module resolver recognizes their locals. General declaration checks
+belong to L032.
 
 The tests use OPA v1.23.0 expectations and exercise scope rewriting at the AST
 boundary for features whose parsers or evaluators are still stubs. Assignment

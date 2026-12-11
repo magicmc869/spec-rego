@@ -43,6 +43,30 @@ test('a direct assign call behaves like an assignment literal', () => {
   });
 });
 
+test('direct assignment declares a rule local even when the package defines its name', () => {
+  const modules = ['package p\nx := false\nr := x if { assign(x, input["🦊"]) }'];
+  const query = 'data.p.r';
+  const input = '{"🦊":900719925474099300000000000001}';
+  assert.equal(rego({ query, modules, input }),
+    '[{"expressions":[{"text":"data.p.r","value":900719925474099300000000000001}]}]');
+});
+
+test('assign calls check arity and distinguish output calls from declarations', () => {
+  for (const query of ['assign()', 'assign(1)', 'assign(1, 2, 3, 4)', 'value := assign(1, 2, 3)']) {
+    assert.throws(() => rego({ query }), { code: 'rego_type_error', message: 'assign: arity mismatch' });
+  }
+  for (const strict of [false, true]) {
+    assert.equal(rego({ query: 'assign(1, input.missing, out)', input: '{}', strict }), '[]');
+    assert.equal(rego({ query: 'assign(1, 2, input.missing)', input: '{}', strict }), '[]');
+    assert.throws(() => rego({ query: 'assign(1, 2, out)', strict }), {
+      code: 'eval_internal_error', message: 'unsupported built-in: assign',
+    });
+  }
+  assert.throws(() => rego({ query: 'assign(1, 2, 3)' }), {
+    code: 'rego_type_error', message: 'assign: invalid argument(s)',
+  });
+});
+
 test('assignment checks invalid targets and function shadowing at compile time', () => {
   const cases = [
     ['true; input.field := input.missing', [], 'cannot assign to ref'],
@@ -57,8 +81,24 @@ test('assignment checks invalid targets and function shadowing at compile time',
   });
 });
 
+test('assignment validation precedes type and safety checks in the credited modules stage', () => {
+  for (const [query, message] of [
+    ['"λ" := unknown(input)', 'cannot assign to string'],
+    ['false := unbound', 'cannot assign to boolean'],
+    ['unknown(input); null := input', 'cannot assign to null'],
+    ['x := 1; x := 2; false := unbound', 'var x assigned above'],
+    ['old := input["🦊"]; input := 1', 'var input referenced above'],
+    ['data := data.box', 'var data referenced above'],
+  ]) {
+    assert.throws(() => rego({ query }), { code: 'rego_compile_error', message });
+  }
+});
+
 test('a negated assignment is rejected by the locals stage', () => {
   assert.throws(() => rego({ query: 'not x := input' }), {
+    code: 'rego_compile_error', message: 'cannot assign vars inside negated expression',
+  });
+  assert.throws(() => rego({ query: 'not assign(1, 2, out)' }), {
     code: 'rego_compile_error', message: 'cannot assign vars inside negated expression',
   });
 });
