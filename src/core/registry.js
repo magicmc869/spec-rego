@@ -25,6 +25,15 @@ export const STAGES = Object.freeze([
 ]);
 const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
+const nodeWrappers = new Map();
+const wrappedNodes = new Map();
+
+function extend(table, key, wrap) {
+  const entries = tables.get(table);
+  const current = entries.get(key);
+  if (current === undefined) throw new InternalError(`no ${table} ${key} to extend`);
+  entries.set(key, wrap(current));
+}
 
 function define(table, key, entry) {
   const map = tables.get(table);
@@ -58,8 +67,30 @@ export const syntaxOf = (table, key) => read(table, key);
 /** Registers the evaluator of AST nodes of `kind`. */
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
 
+function wrapNode(kind) {
+  const wrappers = nodeWrappers.get(kind);
+  if (wrappers !== undefined) {
+    wrappedNodes.set(kind, wrappers.reduceRight((fallback, wrap) => wrap(fallback), read('node', kind)));
+  }
+}
+
+/** Extends the base node evaluator, inside any registered wrappers. */
+export function extendNode(kind, wrap) {
+  extend('node', kind, wrap);
+  wrapNode(kind);
+}
+
+/** Wraps a registered node evaluator. Earlier wrappers get the first dispatch. */
+export function defineNodeWrapper(kind, wrap) {
+  if (read('node', kind) === undefined) throw new InternalError(`no node ${kind} to wrap`);
+  const wrappers = nodeWrappers.get(kind) ?? [];
+  wrappers.push(wrap);
+  nodeWrappers.set(kind, wrappers);
+  wrapNode(kind);
+}
+
 /** The evaluator of `kind`, or undefined. */
-export const nodeOf = (kind) => read('node', kind);
+export const nodeOf = (kind) => wrappedNodes.get(kind) ?? read('node', kind);
 
 /** Registers the matcher of terms of `kind` against a known value. */
 export const defineMatch = (kind, match) => define('match', kind, match);
@@ -113,6 +144,9 @@ export function defineStage(name, stage) {
   if (!STAGES.includes(name)) throw new InternalError(`no compile stage ${name}`);
   define('stage', name, stage);
 }
+
+/** Wraps a registered compile stage. */
+export const extendStage = (name, wrap) => extend('stage', name, wrap);
 
 /** The compile stage `name`, or undefined. */
 export const stageOf = (name) => read('stage', name);
