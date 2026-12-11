@@ -9,6 +9,7 @@
 //   match     term kind -> match(term, value, env) -> iterable of Env
 //   special   builtin name -> evaluate(call, env) -> iterable of Env (a builtin that binds variables)
 //   builtin   builtin name -> {fn} | {relation} (DESIGN.md "Builtins")
+//   call      builtin name -> evaluate(call, env, negated) -> iterable of [value, env]
 //   rule      rule kind -> the evaluator of a rule set of that kind (DESIGN.md "Rules")
 //   hook      'extent' | 'merge' | 'with-function' -> the hook of that name (DESIGN.md "Documents")
 //   stage     compile stage name (STAGES, in the order core/compile.js runs them) -> stage(program)
@@ -22,8 +23,9 @@ const HOOKS = ['extent', 'merge', 'with-function'];
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
   'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'lower-set-terms', 'lower-partial-set-rules',
 ]);
-const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
+const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'call', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
 
 function define(table, key, entry) {
@@ -92,6 +94,15 @@ export function defineBuiltin(name, impl) {
 
 /** The implementation of the builtin `name`, or undefined. */
 export const builtinOf = (name) => read('builtin', name);
+
+/** Registers a value-producing evaluator for calls of the builtin `name`. */
+export function defineCall(name, evaluate) {
+  catalogued(name);
+  define('call', name, evaluate);
+}
+
+/** The value-producing evaluator for calls of the builtin `name`, or undefined. */
+export const callOf = (name) => read('call', name);
 
 /** Registers the evaluator of rule sets of `kind`. */
 export const defineRule = (kind, evaluator) => define('rule', kind, evaluator);
