@@ -3,11 +3,13 @@ import { RegoError, notImplemented } from '../core/errors.js';
 import { evalBody, evaluate, first } from '../core/eval.js';
 import { defineRule, extendNode, extendStage, ruleOf } from '../core/registry.js';
 import { equal } from '../core/value.js';
+import { withBuiltinErrors } from './complete/builtin-errors.js';
+import { candidateRules } from './complete/candidates.js';
 import { conflictError, MAX_CONFLICT_VALUES } from './complete/conflict.js';
 import { extendModules } from './complete/modules.js';
 import { extendRef, withDiagnosticDependencies } from './complete/refs.js';
 
-function* ruleValues(rule, env) {
+function* evaluateDefinition(rule, env) {
   if (rule.else !== null) {
     const chain = ruleOf('else');
     if (chain?.values === undefined) notImplemented('L017-else');
@@ -19,6 +21,10 @@ function* ruleValues(rule, env) {
     if (rule.value === null) yield true;
     else for (const [value] of evaluate(rule.value, bound)) yield value;
   }
+}
+
+function ruleValues(rule, env) {
+  return withBuiltinErrors(env.ctx, evaluateDefinition(rule, env));
 }
 
 function literalTerm(term) {
@@ -55,10 +61,10 @@ function firstDifference(rule, env, found) {
   return undefined;
 }
 
-function checkDefinitions(ruleSet, ctx, env) {
+function checkDefinitions(ruleSet, rules, ctx, env) {
   const found = [];
   let errorCount;
-  for (const rule of ruleSet.rules) {
+  for (const rule of rules) {
     let difference;
     try {
       difference = errorCount === undefined ? firstDifference(rule, env, found)
@@ -83,12 +89,13 @@ function checkDefinitions(ruleSet, ctx, env) {
 
 function resolveComplete(ruleSet, ctx) {
   const env = Env.of(ctx);
-  if (headsAgree(ruleSet.rules, env)) {
-    for (const rule of ruleSet.rules) {
+  const rules = candidateRules(ruleSet.rules, env);
+  if (headsAgree(rules, env)) {
+    for (const rule of rules) {
       for (const value of ruleValues(rule, env)) return value;
     }
   } else {
-    const result = checkDefinitions(ruleSet, ctx, env);
+    const result = checkDefinitions(ruleSet, rules, ctx, env);
     if (result !== undefined) return result;
   }
 

@@ -8,30 +8,56 @@ function checkChildren(children, numbers, nonStringHead) {
     size: nonStringHead ? 0 : children.size,
     get(key) {
       const exact = children.get(key);
-      if (exact !== undefined || numbers.size === 0 || !key.startsWith('n:')) return exact;
+      if (exact?.rules || numbers.size === 0 || !key.startsWith('n:')) return exact;
       // Reference typing compares numbers by value. Evaluation still uses
       // their original spelling through the unmodified rule tree.
-      return numbers.get(numberKey(num(key.slice(2))));
+      const numeric = numbers.get(numberKey(num(key.slice(2))))?.view;
+      return numeric?.complete ? numeric : exact;
     },
   };
 }
 
+function appendNode(groups, key, node) {
+  const group = groups.get(key);
+  if (group === undefined) groups.set(key, [node]);
+  else group.push(node);
+}
+
 // G01's reference checker treats every namespace as string-keyed. Give that
 // check a view that permits non-string segments where a complete head uses one.
-function referenceView(node) {
+function referenceView(nodes) {
   const children = new Map();
   const numbers = new Map();
-  let complete = node.rules?.kind === 'complete';
+  const childGroups = new Map();
+  const numberGroups = new Map();
+  const ruleSets = nodes.map((node) => node.rules).filter((rules) => rules !== null);
+  const rules = ruleSets[0] ?? null;
+  const completeRules = ruleSets.filter((set) => set.kind === 'complete');
+  let complete = completeRules.length > 0;
   let nonStringHead = false;
-  for (const [key, child] of node.children) {
-    const view = referenceView(child);
+  for (const node of nodes) {
+    for (const [key, child] of node.children) {
+      appendNode(childGroups, key, child);
+      if (isNumber(child.key)) appendNode(numberGroups, numberKey(child.key), child);
+    }
+  }
+  for (const [key, group] of numberGroups) {
+    numbers.set(key, { size: group.length, view: referenceView(group) });
+  }
+  for (const [key, group] of childGroups) {
+    const segment = group[0].key;
+    const numericGroup = isNumber(segment) ? numbers.get(numberKey(segment)) : undefined;
+    const useGroup = numericGroup !== undefined && (numericGroup.size === group.length ||
+      numericGroup.view.complete && group.every((child) => child.rules === null));
+    const view = useGroup ? numericGroup.view : referenceView(group);
     children.set(key, view);
     complete ||= view.complete;
-    nonStringHead ||= view.complete && typeof child.key !== 'string';
-    if (view.complete && isNumber(child.key)) numbers.set(numberKey(child.key), view);
+    nonStringHead ||= view.complete && typeof segment !== 'string';
   }
   return {
-    rules: node.rules,
+    rules: completeRules.length > 1
+      ? { ...completeRules[0], rules: completeRules.flatMap((set) => set.rules) }
+      : rules,
     complete,
     children: checkChildren(children, numbers, nonStringHead),
   };
@@ -45,13 +71,20 @@ function sameErrors(left, right) {
 function recheckRefs(program, error) {
   const ordered = program.modules.map((module, i) => ({ module, file: `module-${i}.rego` }))
     .sort((a, b) => compareStrings(a.file, b.file)).map(({ module }) => module);
-  const original = [];
-  checkRefs(ordered, program.tree, program.query, original);
-  if (!sameErrors(original, error.errors)) throw error;
-
+  if (error !== undefined) {
+    const original = [];
+    checkRefs(ordered, program.tree, program.query, original);
+    if (!sameErrors(original, error.errors)) throw error;
+  }
   const corrected = [];
-  checkRefs(ordered, referenceView(program.tree), program.query, corrected);
+  checkRefs(ordered, referenceView([program.tree]), program.query, corrected);
   if (corrected.length > 0) throw new RegoError(corrected);
+}
+
+function hasNonStringCompleteHead(program) {
+  return program.modules.some((module) => module.rules.some((rule) =>
+    rule.kind === 'complete' && rule.ref.path.some((segment) =>
+      segment.kind === 'Scalar' && typeof segment.value !== 'string')));
 }
 
 export function extendModules(compile) {
@@ -64,6 +97,8 @@ export function extendModules(compile) {
         throw error;
       }
       recheckRefs(program, error);
+      return;
     }
+    if (hasNonStringCompleteHead(program)) recheckRefs(program);
   };
 }
