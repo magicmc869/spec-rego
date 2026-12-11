@@ -9,21 +9,24 @@
 //   match     term kind -> match(term, value, env) -> iterable of Env
 //   special   builtin name -> evaluate(call, env) -> iterable of Env (a builtin that binds variables)
 //   builtin   builtin name -> {fn} | {relation} (DESIGN.md "Builtins")
+//   call      builtin name -> evaluate(call, env) -> iterable of [value, env]
 //   rule      rule kind -> the evaluator of a rule set of that kind (DESIGN.md "Rules")
-//   hook      'extent' | 'merge' | 'with-function' -> the hook of that name (DESIGN.md "Documents")
+//   hook      named callback invoked by the core
 //   stage     compile stage name (STAGES, in the order core/compile.js runs them) -> stage(program)
 
 import { catalogueEntry } from './catalogue.js';
 import { InternalError } from './errors.js';
+import { holds } from './value.js';
 
 const SYNTAX_TABLES = ['term', 'comprehension', 'literal', 'infix', 'logic'];
-const HOOKS = ['extent', 'merge', 'with-function'];
+const HOOKS = ['extent', 'merge', 'with-function', 'some-declarations'];
 
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
   'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'lower-some-in', 'lower-partial-set-rules',
 ]);
-const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
+const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'call', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
 
 function define(table, key, entry) {
@@ -61,6 +64,13 @@ export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
 /** The evaluator of `kind`, or undefined. */
 export const nodeOf = (kind) => read('node', kind);
 
+/** Extends an existing node evaluator, with the original available to the wrapper. */
+export function extendNode(kind, wrap) {
+  const original = nodeOf(kind);
+  if (original === undefined) throw new InternalError(`no node ${kind} to extend`);
+  tables.get('node').set(kind, wrap(original));
+}
+
 /** Registers the matcher of terms of `kind` against a known value. */
 export const defineMatch = (kind, match) => define('match', kind, match);
 
@@ -93,13 +103,35 @@ export function defineBuiltin(name, impl) {
 /** The implementation of the builtin `name`, or undefined. */
 export const builtinOf = (name) => read('builtin', name);
 
+function registeredCall(term) {
+  if (term.kind === 'Call' && term.target?.kind === 'builtin') return read('call', term.target.name);
+  return undefined;
+}
+
+/** Registers a value-producing evaluator for calls of the builtin `name`. */
+export function defineCall(name, evaluate) {
+  catalogued(name);
+  const first = tables.get('call').size === 0;
+  define('call', name, evaluate);
+  if (!first) return;
+  extendNode('Call', (run) => (call, env) => (registeredCall(call) ?? run)(call, env));
+  extendNode('Expr', (run) => function* (expr, env) {
+    const registered = registeredCall(expr.term);
+    if (registered === undefined) {
+      yield* run(expr, env);
+      return;
+    }
+    for (const [value, bound] of registered(expr.term, env)) if (holds(value)) yield bound;
+  });
+}
+
 /** Registers the evaluator of rule sets of `kind`. */
 export const defineRule = (kind, evaluator) => define('rule', kind, evaluator);
 
 /** The evaluator of rule sets of `kind`, or undefined. */
 export const ruleOf = (kind) => read('rule', kind);
 
-/** Registers the hook `name`, one of extent, merge, with-function. */
+/** Registers the hook `name`. */
 export function defineHook(name, fn) {
   if (!HOOKS.includes(name)) throw new InternalError(`no hook ${name}`);
   define('hook', name, fn);
