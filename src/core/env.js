@@ -5,6 +5,7 @@
 // backtracking evaluator can keep every Env it was handed.
 
 import { InternalError } from './errors.js';
+import { hookOf } from './registry.js';
 
 export class Context {
   /**
@@ -12,7 +13,8 @@ export class Context {
    * document, or undefined when there is none; `strict` whether a builtin's error stops the query
    * (`--strict-builtin-errors`); `overrides` what `with` replaced (null, or the with leaves' own record).
    */
-  constructor({ program, data, input, strict = false, overrides = null, builtinErrors = [] }) {
+  constructor({ program, data, input, strict = false, overrides = null, builtinErrors = [] }, derived = false) {
+    if (!derived) hookOf('check-base-paths')?.(program, data);
     this.program = program;
     this.data = data;
     this.input = input;
@@ -25,7 +27,7 @@ export class Context {
   /** A Context like this one with `changes` applied and an empty cache; builtin errors are still collected here. */
   derive(changes) {
     const { program, data, input, strict, overrides, builtinErrors } = this;
-    return new Context({ program, data, input, strict, overrides, ...changes, builtinErrors });
+    return new Context({ program, data, input, strict, overrides, ...changes, builtinErrors }, true);
   }
 }
 

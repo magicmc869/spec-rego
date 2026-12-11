@@ -10,14 +10,14 @@
 //   special   builtin name -> evaluate(call, env) -> iterable of Env (a builtin that binds variables)
 //   builtin   builtin name -> {fn} | {relation} (DESIGN.md "Builtins")
 //   rule      rule kind -> the evaluator of a rule set of that kind (DESIGN.md "Rules")
-//   hook      'extent' | 'merge' | 'with-function' -> the hook of that name (DESIGN.md "Documents")
+//   hook      document and function hooks (DESIGN.md "Documents")
 //   stage     compile stage name (STAGES, in the order core/compile.js runs them) -> stage(program)
 
 import { catalogueEntry } from './catalogue.js';
 import { InternalError } from './errors.js';
 
 const SYNTAX_TABLES = ['term', 'comprehension', 'literal', 'infix', 'logic'];
-const HOOKS = ['extent', 'merge', 'with-function'];
+const HOOKS = ['extent', 'merge', 'check-base-paths', 'with-function'];
 
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
@@ -36,6 +36,12 @@ function define(table, key, entry) {
 }
 
 const read = (table, key) => tables.get(table).get(key);
+
+function wrap(table, key, wrapper) {
+  const original = read(table, key);
+  if (original === undefined) throw new InternalError(`no ${table} entry for ${key}`);
+  tables.get(table).set(key, wrapper(original));
+}
 
 /** Registers the lexer of tokens that start with the character `ch`. */
 export function defineLexeme(ch, lex) {
@@ -57,6 +63,9 @@ export const syntaxOf = (table, key) => read(table, key);
 
 /** Registers the evaluator of AST nodes of `kind`. */
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
+
+/** Wraps an existing evaluator, preserving it as the fallback. */
+export const defineNodeWrapper = (kind, wrapper) => wrap('node', kind, wrapper);
 
 /** The evaluator of `kind`, or undefined. */
 export const nodeOf = (kind) => read('node', kind);
@@ -99,7 +108,7 @@ export const defineRule = (kind, evaluator) => define('rule', kind, evaluator);
 /** The evaluator of rule sets of `kind`, or undefined. */
 export const ruleOf = (kind) => read('rule', kind);
 
-/** Registers the hook `name`, one of extent, merge, with-function. */
+/** Registers a document or function hook. */
 export function defineHook(name, fn) {
   if (!HOOKS.includes(name)) throw new InternalError(`no hook ${name}`);
   define('hook', name, fn);
@@ -113,6 +122,9 @@ export function defineStage(name, stage) {
   if (!STAGES.includes(name)) throw new InternalError(`no compile stage ${name}`);
   define('stage', name, stage);
 }
+
+/** Wraps an existing compile stage. */
+export const extendStage = (name, wrapper) => wrap('stage', name, wrapper);
 
 /** The compile stage `name`, or undefined. */
 export const stageOf = (name) => read('stage', name);
