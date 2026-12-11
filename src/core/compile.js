@@ -5,16 +5,32 @@
 // RegoError holding all it found, in OPA's order, and the stages after it never run, as OPA's compiler stops at the
 // first stage that fails.
 
+import { CODES } from './errors.js';
 import { STAGES, stageOf } from './registry.js';
 
 export { STAGES };
+
+function runModules(stage, program) {
+  try {
+    stage(program);
+  } catch (err) {
+    const safety = stageOf('safety');
+    if (err.code !== CODES.unsafeVar || safety === undefined) throw err;
+    // Credited module checking can reject source-order bodies after resolving
+    // them. Reorder those bodies and retry so its remaining checks still run.
+    safety(program, { keepDeclarations: true });
+    stage(program);
+  }
+}
 
 /** The program of the parsed `modules` (Module nodes, in the order given) and `query` (a body), compiled. */
 export function compileProgram(modules, query) {
   const program = { modules, query, tree: null };
   for (const name of STAGES) {
     const stage = stageOf(name);
-    if (stage !== undefined) stage(program);
+    if (stage === undefined) continue;
+    if (name === 'modules') runModules(stage, program);
+    else stage(program);
   }
   return program;
 }
