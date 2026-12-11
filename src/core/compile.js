@@ -5,16 +5,38 @@
 // RegoError holding all it found, in OPA's order, and the stages after it never run, as OPA's compiler stops at the
 // first stage that fails.
 
-import { STAGES, stageOf } from './registry.js';
+import { callEvaluator, hookOf, STAGES, stageOf } from './registry.js';
 
 export { STAGES };
 
-/** The program of the parsed `modules` (Module nodes, in the order given) and `query` (a body), compiled. */
-export function compileProgram(modules, query) {
-  const program = { modules, query, tree: null };
+function runStages(program) {
   for (const name of STAGES) {
     const stage = stageOf(name);
     if (stage !== undefined) stage(program);
   }
+}
+
+function lowerRuntimeNodes(program) {
+  const lowerEvery = hookOf('lower-every');
+  const pending = [program.query, program.modules];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node === null || typeof node !== 'object' || node.kind === 'Scalar') continue;
+    if (node.kind === 'Expr' && node.negated && callEvaluator(node.term) !== undefined) {
+      node.kind = 'NegatedRegisteredCall';
+      node.negated = false;
+    }
+    lowerEvery?.(node);
+    for (const child of Object.values(node)) pending.push(child);
+  }
+}
+
+/** The program of the parsed `modules` (Module nodes, in the order given) and `query` (a body), compiled. */
+export function compileProgram(modules, query) {
+  const program = { modules, query, tree: null };
+  const compileSome = hookOf('some-declarations');
+  if (compileSome === undefined) runStages(program);
+  else compileSome(program, runStages);
+  lowerRuntimeNodes(program);
   return program;
 }

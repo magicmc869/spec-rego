@@ -7,23 +7,26 @@
 //   syntax    table 'term' | 'comprehension' | 'literal' | 'infix' | 'logic', key -> parse(p, ...) -> node
 //   node      AST kind -> evaluate(node, env) -> iterable (DESIGN.md "Evaluation")
 //   match     term kind -> match(term, value, env) -> iterable of Env
+//   call      builtin name -> evaluate(call, env, negated) -> iterable of [value, env]
 //   special   builtin name -> evaluate(call, env) -> iterable of Env (a builtin that binds variables)
 //   builtin   builtin name -> {fn} | {relation} (DESIGN.md "Builtins")
 //   rule      rule kind -> the evaluator of a rule set of that kind (DESIGN.md "Rules")
-//   hook      'extent' | 'merge' | 'with-function' -> the hook of that name (DESIGN.md "Documents")
+//   hook      named document or compiler extension
 //   stage     compile stage name (STAGES, in the order core/compile.js runs them) -> stage(program)
 
 import { catalogueEntry } from './catalogue.js';
 import { InternalError } from './errors.js';
+import { holds } from './value.js';
 
 const SYNTAX_TABLES = ['term', 'comprehension', 'literal', 'infix', 'logic'];
-const HOOKS = ['extent', 'merge', 'with-function'];
+const HOOKS = ['extent', 'merge', 'with-function', 'some-declarations', 'lower-every'];
 
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
-  'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'imports', 'every-scopes', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'lower-set-terms', 'lower-partial-set-rules',
 ]);
-const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
+const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'call', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
 
 function define(table, key, entry) {
@@ -59,7 +62,19 @@ export const syntaxOf = (table, key) => read(table, key);
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
 
 /** The evaluator of `kind`, or undefined. */
-export const nodeOf = (kind) => read('node', kind);
+export function nodeOf(kind) {
+  const run = read('node', kind);
+  if (kind === 'Call' && run !== undefined) {
+    return (term, env) => (callEvaluator(term) ?? run)(term, env);
+  }
+  if (kind === 'Expr' && run !== undefined) {
+    return (literal, env) => {
+      const call = callEvaluator(literal.term);
+      return call === undefined ? run(literal, env) : successfulCalls(call, literal.term, env);
+    };
+  }
+  return run;
+}
 
 /** Registers the matcher of terms of `kind` against a known value. */
 export const defineMatch = (kind, match) => define('match', kind, match);
@@ -70,6 +85,25 @@ export const matchOf = (kind) => read('match', kind);
 function catalogued(name) {
   if (catalogueEntry(name) === undefined) throw new InternalError(`builtin ${name} is not in the catalogue`);
 }
+
+/** Registers a builtin call evaluator that yields value and environment pairs. */
+export function defineCall(name, evaluate) {
+  catalogued(name);
+  define('call', name, evaluate);
+}
+
+export function callEvaluator(term) {
+  if (term.kind === 'Call' && term.target?.kind === 'builtin') return read('call', term.target.name);
+  return undefined;
+}
+
+function* successfulCalls(run, term, env, negated = false) {
+  for (const [value, bound] of run(term, env, negated)) {
+    if (holds(value)) yield bound;
+  }
+}
+
+defineNode('NegatedRegisteredCall', ({ term }, env) => successfulCalls(callEvaluator(term), term, env, true));
 
 /** Registers the evaluator of the builtin `name` as a special: it binds variables, so it sees the call's terms. */
 export function defineSpecial(name, evaluate) {
@@ -99,7 +133,7 @@ export const defineRule = (kind, evaluator) => define('rule', kind, evaluator);
 /** The evaluator of rule sets of `kind`, or undefined. */
 export const ruleOf = (kind) => read('rule', kind);
 
-/** Registers the hook `name`, one of extent, merge, with-function. */
+/** Registers the hook `name`. */
 export function defineHook(name, fn) {
   if (!HOOKS.includes(name)) throw new InternalError(`no hook ${name}`);
   define('hook', name, fn);
