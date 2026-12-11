@@ -1,11 +1,11 @@
-// L061-sprintf: sprintf: Go's fmt verbs, flags, width and precision over Rego values. Its row is in DESIGN.md
-// "Leaves". The seed's stub: everything it registers throws this leaf's not-implemented RegoError; the leaf's pull
-// request replaces it whole.
-
-import { notImplemented } from '../core/errors.js';
+import { operandOf } from '../core/operands.js';
 import { defineBuiltin } from '../core/registry.js';
+import { format } from './sprintf/format.js';
 
-const LEAF = 'L061-sprintf';
-const stub = () => notImplemented(LEAF);
+function sprintf([pattern, args]) {
+  operandOf('sprintf', 1, pattern, 'string');
+  operandOf('sprintf', 2, args, 'array');
+  return format(pattern, args);
+}
 
-defineBuiltin('sprintf', { fn: stub });
+defineBuiltin('sprintf', { fn: sprintf });
