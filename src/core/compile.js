@@ -5,9 +5,19 @@
 // RegoError holding all it found, in OPA's order, and the stages after it never run, as OPA's compiler stops at the
 // first stage that fails.
 
-import { STAGES, stageOf } from './registry.js';
+import { STAGES, ruleOf, stageOf } from './registry.js';
 
 export { STAGES };
+
+// A rule evaluator can prepare its runtime rule set after compile-time checks.
+function prepareRuleSets(tree) {
+  const pending = [tree];
+  while (pending.length > 0) {
+    const { children, rules } = pending.pop();
+    if (rules !== null) ruleOf(rules.kind)?.prepare?.(rules);
+    for (const child of children.values()) pending.push(child);
+  }
+}
 
 /** The program of the parsed `modules` (Module nodes, in the order given) and `query` (a body), compiled. */
 export function compileProgram(modules, query) {
@@ -16,5 +26,6 @@ export function compileProgram(modules, query) {
     const stage = stageOf(name);
     if (stage !== undefined) stage(program);
   }
+  if (program.tree !== null) prepareRuleSets(program.tree);
   return program;
 }

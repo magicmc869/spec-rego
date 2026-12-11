@@ -1,11 +1,32 @@
-// L009-partial-set: Multi-value rules: `p contains x if …`, the set of every body's values. Its row is in DESIGN.md
-// "Leaves". The seed's stub: everything it registers throws this leaf's not-implemented RegoError; the leaf's pull
-// request replaces it whole.
+import { Env } from '../core/env.js';
+import { evalBody, evaluate } from '../core/eval.js';
+import { defineNode, defineRule } from '../core/registry.js';
+import { setOf } from '../core/value.js';
 
-import { notImplemented } from '../core/errors.js';
-import { defineRule } from '../core/registry.js';
+function* elements(rules, ctx) {
+  for (const rule of rules) {
+    for (const env of evalBody(rule.body, Env.of(ctx))) {
+      for (const [element] of evaluate(rule.key, env)) yield element;
+    }
+  }
+}
 
-const LEAF = 'L009-partial-set';
-const stub = () => notImplemented(LEAF);
+function value(ruleSet, ctx) {
+  if (!ctx.cache.has(ruleSet)) ctx.cache.set(ruleSet, setOf(elements(ruleSet.rules, ctx)));
+  return ctx.cache.get(ruleSet);
+}
 
-defineRule('set', stub);
+// The credited evaluator uses only the first set definition. Give it a single
+// evaluation rule that enumerates the original definitions in compiler order.
+function prepare(ruleSet) {
+  const { rules } = ruleSet;
+  if (rules.length < 2) return;
+  const first = rules[0];
+  const key = { kind: 'PartialSetElements', text: first.key.text, rules };
+  ruleSet.rules = [{ ...first, body: [], key }];
+}
+
+defineNode('PartialSetElements', function* (node, env) {
+  for (const element of elements(node.rules, env.ctx)) yield [element, env];
+});
+defineRule('set', { value, prepare });
