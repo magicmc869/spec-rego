@@ -6,6 +6,7 @@
 //   lexeme    a character the lexer core does not know ('$') -> lex(scanner) -> token
 //   syntax    table 'term' | 'comprehension' | 'literal' | 'infix' | 'logic', key -> parse(p, ...) -> node
 //   node      AST kind -> evaluate(node, env) -> iterable (DESIGN.md "Evaluation")
+//   nodeWrapper  AST kind -> adapter for its registered evaluator
 //   match     term kind -> match(term, value, env) -> iterable of Env
 //   special   builtin name -> evaluate(call, env) -> iterable of Env (a builtin that binds variables)
 //   builtin   builtin name -> {fn} | {relation} (DESIGN.md "Builtins")
@@ -23,7 +24,7 @@ const HOOKS = ['extent', 'merge', 'with-function'];
 export const STAGES = Object.freeze([
   'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
 ]);
-const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
+const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'nodeWrapper', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
 
 function define(table, key, entry) {
@@ -58,8 +59,15 @@ export const syntaxOf = (table, key) => read(table, key);
 /** Registers the evaluator of AST nodes of `kind`. */
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
 
+/** Registers an adapter for an existing node evaluator, receiving the original evaluator. */
+export const defineNodeWrapper = (kind, wrap) => define('nodeWrapper', kind, wrap);
+
 /** The evaluator of `kind`, or undefined. */
-export const nodeOf = (kind) => read('node', kind);
+export function nodeOf(kind) {
+  const run = read('node', kind);
+  const wrap = read('nodeWrapper', kind);
+  return run === undefined || wrap === undefined ? run : wrap(run);
+}
 
 /** Registers the matcher of terms of `kind` against a known value. */
 export const defineMatch = (kind, match) => define('match', kind, match);
@@ -93,7 +101,7 @@ export function defineBuiltin(name, impl) {
 /** The implementation of the builtin `name`, or undefined. */
 export const builtinOf = (name) => read('builtin', name);
 
-/** Registers the evaluator of rule sets of `kind`. */
+/** Registers the evaluator of rule sets of `kind`, optionally with a pre-resolution `prepare(rule)`. */
 export const defineRule = (kind, evaluator) => define('rule', kind, evaluator);
 
 /** The evaluator of rule sets of `kind`, or undefined. */
