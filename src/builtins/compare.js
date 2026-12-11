@@ -1,16 +1,18 @@
-// L015-compare: `==`, `!=`, `<`, `<=`, `>`, `>=` over OPA's total order. Its row is in DESIGN.md "Leaves". The seed's
-// stub: everything it registers throws this leaf's not-implemented RegoError; the leaf's pull request replaces it
-// whole.
-
-import { notImplemented } from '../core/errors.js';
 import { defineBuiltin } from '../core/registry.js';
+import { compare, equal } from '../core/value.js';
+import { SIMPLE_BUILTINS } from '../eval/eval/builtins.js';
 
-const LEAF = 'L015-compare';
-const stub = () => notImplemented(LEAF);
+const comparisons = {
+  equal: ([left, right]) => equal(left, right),
+  neq: ([left, right]) => !equal(left, right),
+  lt: ([left, right]) => compare(left, right) < 0,
+  lte: ([left, right]) => compare(left, right) <= 0,
+  gt: ([left, right]) => compare(left, right) > 0,
+  gte: ([left, right]) => compare(left, right) >= 0,
+};
 
-defineBuiltin('equal', { fn: stub });
-defineBuiltin('neq', { fn: stub });
-defineBuiltin('lt', { fn: stub });
-defineBuiltin('lte', { fn: stub });
-defineBuiltin('gt', { fn: stub });
-defineBuiltin('gte', { fn: stub });
+for (const [name, fn] of Object.entries(comparisons)) {
+  defineBuiltin(name, { fn });
+  // The credited evaluator checks its bootstrap builtins before the registry.
+  SIMPLE_BUILTINS.delete(name);
+}
