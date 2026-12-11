@@ -13,6 +13,8 @@ export { STAGES };
 export function compileProgram(modules, query) {
   const program = { modules, query, tree: null };
   for (const name of STAGES) {
+    // The credited modules stage also checks declarations before locals are rewritten.
+    if (name === 'modules') stageOf('locals')?.prepare?.(program);
     const stage = stageOf(name);
     if (stage !== undefined) stage(program);
   }
