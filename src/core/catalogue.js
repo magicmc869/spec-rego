@@ -5,6 +5,7 @@
 // only under a name it holds, and each name is implemented by exactly one leaf. A value is the declaration text, or
 // {decl, infix} for an operator.
 
+import { InternalError } from './errors.js';
 import { parseDecl } from './types.js';
 
 const CATALOGUE_TEXT = Object.freeze({
@@ -169,10 +170,20 @@ const entries = new Map(
     return [name, Object.freeze({ name, declText, decl, infix, arity: decl.args.length })];
   }),
 );
+const runtimeAliases = new Map();
+
+/** Creates an evaluator-only key for a builtin whose source name is intercepted by the pipeline. */
+export function runtimeBuiltinAlias(name) {
+  const entry = entries.get(name);
+  if (entry === undefined) throw new InternalError(`builtin ${name} is not in the catalogue`);
+  const alias = Symbol(name);
+  runtimeAliases.set(alias, entry);
+  return alias;
+}
 
 /** The catalogue entry of the builtin `name`: {name, declText, decl, infix, arity}, or undefined. */
 export function catalogueEntry(name) {
-  return entries.get(name);
+  return (typeof name === 'symbol' ? runtimeAliases : entries).get(name);
 }
 
 /** Every builtin name of the catalogue, in its order. */

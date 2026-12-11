@@ -22,6 +22,7 @@ const HOOKS = ['extent', 'merge', 'with-function'];
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
   'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'lower-count-calls', 'lower-set-terms',
 ]);
 const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
@@ -91,7 +92,7 @@ export function defineBuiltin(name, impl) {
 }
 
 /** The implementation of the builtin `name`, or undefined. */
-export const builtinOf = (name) => read('builtin', name);
+export const builtinOf = (name) => read('builtin', typeof name === 'symbol' ? catalogueEntry(name)?.name : name);
 
 /** Registers the evaluator of rule sets of `kind`. */
 export const defineRule = (kind, evaluator) => define('rule', kind, evaluator);
