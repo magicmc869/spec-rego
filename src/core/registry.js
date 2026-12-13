@@ -14,16 +14,18 @@
 //   stage     compile stage name (STAGES, in the order core/compile.js runs them) -> stage(program)
 
 import { catalogueEntry } from './catalogue.js';
-import { InternalError } from './errors.js';
+import { CODES, InternalError } from './errors.js';
 
 const SYNTAX_TABLES = ['term', 'comprehension', 'literal', 'infix', 'logic'];
 const HOOKS = ['extent', 'merge', 'with-function'];
 
 /** The compile stages, in the order core/compile.js runs them (DESIGN.md "Compile stages"). */
 export const STAGES = Object.freeze([
-  'imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety', 'recursion', 'types',
+  'imports', 'template-heads', 'modules', 'locals', 'templates', 'declarations', 'annotations', 'conflicts',
+  'functions', 'safety', 'recursion', 'types', 'lower-templates', 'lower-set-terms',
 ]);
-const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage'];
+const TABLES = ['lexeme', ...SYNTAX_TABLES, 'node', 'match', 'special', 'builtin', 'rule', 'hook', 'stage',
+  'comprehension-fallback'];
 const tables = new Map(TABLES.map((t) => [t, new Map()]));
 
 function define(table, key, entry) {
@@ -52,8 +54,27 @@ export function defineSyntax(table, key, parse) {
   define(table, key, parse);
 }
 
+/** Registers a parser for a comprehension whose owning parser is still a stub. */
+export const defineComprehensionFallback = (key, parse) => define('comprehension-fallback', key, parse);
+
 /** The parse function under `key` in `table`, or undefined. */
-export const syntaxOf = (table, key) => read(table, key);
+export function syntaxOf(table, key) {
+  const parse = read(table, key);
+  const fallback = table === 'comprehension' ? read('comprehension-fallback', key) : undefined;
+  if (parse === undefined || fallback === undefined) return parse;
+  return (parser, ...args) => {
+    const mark = parser.mark();
+    try {
+      return parse(parser, ...args);
+    } catch (error) {
+      if (error.code !== CODES.notImplemented) throw error;
+      parser.reset(mark);
+      const result = fallback(parser, ...args);
+      if (result === undefined) throw error;
+      return result;
+    }
+  };
+}
 
 /** Registers the evaluator of AST nodes of `kind`. */
 export const defineNode = (kind, evaluate) => define('node', kind, evaluate);
