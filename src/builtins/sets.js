@@ -1,13 +1,42 @@
-// L049-sets: `&`, `|`, intersection, union. Its row is in DESIGN.md "Leaves". The seed's stub: everything it
-// registers throws this leaf's not-implemented RegoError; the leaf's pull request replaces it whole.
+// L049-sets: `&`, `|`, intersection, union.
+// Set selection and traversal follow OPA v1.23.0 (The OPA Authors, Apache-2.0, see NOTICE.md).
 
-import { notImplemented } from '../core/errors.js';
+import { operandOf } from '../core/operands.js';
 import { defineBuiltin } from '../core/registry.js';
+import { EMPTY_SET, setOf } from '../core/value.js';
 
-const LEAF = 'L049-sets';
-const stub = () => notImplemented(LEAF);
+function intersect(left, right) {
+  // The smaller set supplies the surviving values, including their number spellings.
+  const [source, other] = right.size < left.size ? [right, left] : [left, right];
+  return setOf(source.values().filter((value) => other.has(value)));
+}
 
-defineBuiltin('and', { fn: stub });
-defineBuiltin('or', { fn: stub });
-defineBuiltin('intersection', { fn: stub });
-defineBuiltin('union', { fn: stub });
+function* members(sets) {
+  for (const set of sets) yield* set;
+}
+
+function binary(operation) {
+  return ([left, right], { name }) => operation(
+    operandOf(name, 1, left, 'set'),
+    operandOf(name, 2, right, 'set'),
+  );
+}
+
+function* operandSets(value, name) {
+  for (const set of operandOf(name, 1, value, 'set')) {
+    yield operandOf(name, 1, set, 'set');
+  }
+}
+
+function intersection([value], { name }) {
+  let result;
+  for (const set of operandSets(value, name)) {
+    result = result === undefined ? set : intersect(result, set);
+  }
+  return result ?? EMPTY_SET;
+}
+
+defineBuiltin('and', { fn: binary(intersect) });
+defineBuiltin('or', { fn: binary((left, right) => setOf(members([left, right]))) });
+defineBuiltin('intersection', { fn: intersection });
+defineBuiltin('union', { fn: ([value], { name }) => setOf(members(operandSets(value, name))) });
