@@ -1,19 +1,39 @@
-// L035-type-check: The type checker: arguments against builtin declarations, rule and function result types,
-// undefined functions, rego_type_error. Its row is in DESIGN.md "Leaves". The seed's stub: what it exports throws
-// this leaf's not-implemented RegoError; the leaf's pull request replaces it whole. It registers nothing: a compile
-// stage is registered by its leaf's implementation, never by a stub, so the seed compiles without it (DESIGN.md
-// "Compile stages").
+import { CODES, compileErrors } from '../core/errors.js';
+import { defineStage } from '../core/registry.js';
+import { checkCallShape, walkRule, walkTerms } from './type-check/syntax.js';
+import { RuleTypes } from './type-check/rules.js';
+import { TypeScope } from './type-check/scope.js';
 
-import { notImplemented } from '../core/errors.js';
-
-const LEAF = 'L035-type-check';
-
-// checkFunctions(program): the `functions` stage: every call of an undefined function reported.
-export function checkFunctions() {
-  return notImplemented(LEAF);
+function report(messages) {
+  if (messages.length) throw compileErrors(messages.map((message) => ({ code: CODES.type, message })));
 }
 
-// checkTypes(program): the `types` stage: every body type-checked.
-export function checkTypes() {
-  return notImplemented(LEAF);
+function orderedRules(program) {
+  return program.modules.map((mod, index) => [`module-${index}.rego`, mod.rules])
+    .sort(([a], [b]) => a < b ? -1 : Number(a !== b))
+    .flatMap(([, rules]) => rules);
 }
+
+export function checkFunctions(program) {
+  const errors = [];
+  const visit = (inRule) => (term, nested) => {
+    if (term.kind !== 'Call') return;
+    const error = checkCallShape(term, nested, program.tree, inRule);
+    if (error) errors.push(error);
+  };
+  for (const rule of orderedRules(program)) walkRule(rule, visit(true));
+  report(errors);
+  walkTerms(program.query, visit(false));
+  report(errors);
+}
+
+export function checkTypes(program) {
+  const rules = new RuleTypes(program.tree);
+  // Resolve dependencies as needed, then deliver each definition's errors in source order.
+  const errors = orderedRules(program).flatMap((rule) => rules.errorsFor(rule));
+  report(errors);
+  report(new TypeScope(rules).checkBody(program.query));
+}
+
+defineStage('functions', checkFunctions);
+defineStage('types', checkTypes);
